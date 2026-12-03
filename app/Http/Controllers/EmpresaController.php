@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\CertificadoA1Exception;
 use App\Models\Empresa;
 use App\Models\Certificado;
 use App\Rules\CpfCnpj;
+use App\Services\Acl\EmpresaAcl;
+use App\Services\CertificadoA1Service;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -13,7 +16,9 @@ use Illuminate\Support\Facades\Session; // Importante: Use Facade
 
 class EmpresaController extends Controller
 {
-    // ... (create e store mantidos iguais, pois não usam sessão) ...
+    public function __construct(
+        private EmpresaAcl $acl,
+    ) {}
 
     public function create()
     {
@@ -74,10 +79,10 @@ class EmpresaController extends Controller
 
     public function configuracao(Empresa $empresa)
     {
-        $this->authorizeAcesso($empresa);
+        $this->authorizeAdminDaEmpresa($empresa);
 
         // Carrega o relacionamento
-        $empresa->load('certificado', 'users');
+        $empresa->load('certificado');
 
         // Extrai o certificado para passar como variável independente para a view
         $certificado = $empresa->certificado;
@@ -87,20 +92,25 @@ class EmpresaController extends Controller
 
     public function edit(Empresa $empresa)
     {
-        $this->authorizeAcesso($empresa);
+        $this->authorizeAdminDaEmpresa($empresa);
 
         return view('empresas.edit', compact('empresa'));
     }
 
     public function update(Request $request, Empresa $empresa)
     {
-        $this->authorizeAcesso($empresa);
+        $this->authorizeAdminDaEmpresa($empresa);
 
         // 1. Limpeza de máscaras (CEP e Telefone)
         $input = $request->all();
         $input['cep'] = preg_replace('/\D/', '', $input['cep'] ?? '');
-        // Opcional: limpar telefone se quiser salvar apenas números
-        // $input['telefone'] = preg_replace('/\D/', '', $input['telefone'] ?? '');
+        // Preserva campos omitidos pela tela de Configuração (form parcial).
+        $input['nome_fantasia'] = $input['nome_fantasia'] ?? $empresa->nome_fantasia;
+        $input['email'] = $input['email'] ?? $empresa->email;
+        $input['telefone'] = $input['telefone'] ?? $empresa->telefone;
+        $input['regime_tributario'] = $input['regime_tributario'] ?? $empresa->regime_tributario;
+        $input['regime_apuracao_sn'] = $input['regime_apuracao_sn'] ?? $empresa->regime_apuracao_sn;
+        $input['regime_especial_tributacao'] = $input['regime_especial_tributacao'] ?? $empresa->regime_especial_tributacao;
         $request->replace($input);
 
         // 2. Validação Completa (Igual ao Create)
@@ -116,6 +126,14 @@ class EmpresaController extends Controller
             'cod_ibge_mun' => 'required',
             'inscricao_municipal' => 'required',
             'regime_tributario' => 'required',
+            'inscricao_estadual' => 'nullable|string|max:20',
+            'crt' => 'nullable|integer|in:1,2,3',
+            'nfce_serie' => 'nullable|integer|min:1|max:999',
+            'nfce_csc_id' => 'nullable|string|max:10',
+            'nfce_csc_token' => 'nullable|string|max:64',
+            'nfce_ambiente' => 'nullable|integer|in:1,2',
+            'nfce_contingencia' => 'nullable|boolean',
+            'nfce_contingencia_motivo' => 'nullable|string|min:15|max:255',
             // Validação de certificado (opcional, caso use na config)
             'certificado_pfx' => 'nullable|file|mimes:pfx,p12|max:5120',
             'certificado_senha' => 'nullable|required_with:certificado_pfx|string',
@@ -134,7 +152,7 @@ class EmpresaController extends Controller
             'numero' => $request->numero,
             'complemento' => strtoupper($request->complemento),
             'bairro' => strtoupper($request->bairro),
-            // 'uf' => ... (Geralmente vem automático pelo IBGE ou mantém o antigo, adicione se tiver o campo no form)
+            'uf' => strtoupper($request->uf ?? $empresa->uf),
             'cod_ibge_mun' => $request->cod_ibge_mun,
 
             // Fiscal
@@ -142,6 +160,25 @@ class EmpresaController extends Controller
             'regime_tributario' => $request->regime_tributario,
             'regime_apuracao_sn' => ($request->regime_tributario == 3) ? ($request->regime_apuracao_sn ?? 1) : 0,
             'regime_especial_tributacao' => $request->regime_especial_tributacao ?? 0,
+
+            // NFC-e Amazonas
+            'inscricao_estadual' => $request->filled('inscricao_estadual')
+                ? preg_replace('/\D/', '', $request->inscricao_estadual)
+                : $empresa->inscricao_estadual,
+            'crt' => $request->input('crt', $empresa->crt),
+            'nfce_serie' => $request->input('nfce_serie', $empresa->nfce_serie ?? 1),
+            'nfce_csc_id' => $request->input('nfce_csc_id', $empresa->nfce_csc_id),
+            'nfce_csc_token' => $request->filled('nfce_csc_token')
+                ? $request->nfce_csc_token
+                : $empresa->nfce_csc_token,
+            'nfce_ambiente' => $request->input('nfce_ambiente', $empresa->nfce_ambiente ?? 2),
+            'nfce_contingencia' => $request->boolean('nfce_contingencia'),
+            'nfce_contingencia_motivo' => $request->boolean('nfce_contingencia')
+                ? ($request->input('nfce_contingencia_motivo') ?: 'Falha de comunicacao com a SEFAZ')
+                : null,
+            'nfce_contingencia_desde' => $request->boolean('nfce_contingencia')
+                ? ($empresa->nfce_contingencia ? $empresa->nfce_contingencia_desde : now())
+                : null,
         ]);
 
         $mensagem = 'Empresa atualizada com sucesso!';
@@ -163,8 +200,11 @@ class EmpresaController extends Controller
 
     public function selecao()
     {
-        $empresas = Auth::user()->empresas;
-        return view('empresas.selecao', compact('empresas'));
+        $user = Auth::user();
+        $empresas = $this->acl->empresasVisiveis($user);
+        $isPlatformAdmin = $this->acl->isPlatformAdmin($user);
+
+        return view('empresas.selecao', compact('empresas', 'isPlatformAdmin'));
     }
 
     public function entrar(Empresa $empresa)
@@ -174,12 +214,21 @@ class EmpresaController extends Controller
         // CORREÇÃO: Usando Facade e salvando APENAS O ID para evitar erros de objeto
         Session::put('empresa_ativa', $empresa->id);
 
+        $user = Auth::user();
+        if (! $this->acl->isPlatformAdmin($user)) {
+            $perfil = $user->perfilNaEmpresa($empresa->id);
+            if ($perfil === \App\Enums\EmpresaPerfil::Contador
+                && $empresa->temModulo(\App\Models\EmpresaModulo::MODULO_CONTABIL)) {
+                return redirect()->route('contabil.dashboard');
+            }
+        }
+
         return redirect()->route('dashboard');
     }
 
     public function destroy(Empresa $empresa)
     {
-        $this->authorizeAcesso($empresa);
+        $this->authorizeAdminDaEmpresa($empresa);
 
         // CORREÇÃO: Recuperação segura via Facade
         $idSessao = Session::get('empresa_ativa');
@@ -240,20 +289,18 @@ class EmpresaController extends Controller
         $password = $request->input('certificado_senha');
         $pfxContent = file_get_contents($file->getRealPath());
 
-        $certs = [];
-        if (!openssl_pkcs12_read($pfxContent, $certs, $password)) {
-            throw new \Exception("Senha incorreta ou arquivo inválido.");
+        if ($pfxContent === false) {
+            throw new \Exception('Não foi possível ler o arquivo do certificado.');
         }
 
-        $x509data = openssl_x509_parse($certs['cert']);
-        $validTo = isset($x509data['validTo_time_t'])
-            ? date('Y-m-d H:i:s', $x509data['validTo_time_t'])
-            : null;
+        try {
+            $result = app(CertificadoA1Service::class)->read($pfxContent, (string) $password);
+        } catch (CertificadoA1Exception $e) {
+            throw new \Exception($e->getMessage(), previous: $e);
+        }
 
-        $filename = 'certificado_' . $empresa->id . '_' . time() . '.pfx';
-        $path = 'certificados/' . $filename;
-
-        Storage::put($path, $pfxContent);
+        $path = 'certificados/'.uniqid('cert_'.$empresa->id.'_', true).'.pfx';
+        Storage::put($path, $result->pfxContent);
 
         Certificado::where('empresa_id', $empresa->id)->update(['ativo' => false]);
 
@@ -262,15 +309,24 @@ class EmpresaController extends Controller
             'nome_arquivo' => $path,
             'nome_original' => $file->getClientOriginalName(),
             'senha' => $password,
-            'valido_ate' => $validTo,
+            'valido_ate' => $result->validoAte->format('Y-m-d H:i:s'),
             'ativo' => true,
         ]);
     }
 
-    private function authorizeAcesso($empresa)
+    private function authorizeAcesso(Empresa $empresa): void
     {
-        if (!Auth::user()->empresas->contains($empresa->id)) {
+        if (! $this->acl->podeAcessarEmpresa(Auth::user(), (int) $empresa->id)) {
             abort(403, 'Acesso não autorizado a esta empresa.');
+        }
+    }
+
+    private function authorizeAdminDaEmpresa(Empresa $empresa): void
+    {
+        $this->authorizeAcesso($empresa);
+
+        if (! $this->acl->podeAdministrar(Auth::user(), (int) $empresa->id)) {
+            abort(403, 'Apenas administradores podem gerenciar esta empresa.');
         }
     }
 }

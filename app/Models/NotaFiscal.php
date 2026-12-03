@@ -15,9 +15,11 @@ class NotaFiscal extends Model
         'empresa_id',
         'cliente_id',
         'servico_id',
+        'documento_comercial_id',
         'status',
         'ambiente',
         'numero_nfse',
+        'numero_dps',
         'codigo_verificacao',
         'chave_acesso',
         'link_pdf',
@@ -30,12 +32,20 @@ class NotaFiscal extends Model
 
         // Valores e Serviço
         'valor_servico',
+        'valor_iss',
+        'valor_liquido',
         'descricao',
         'emissao',
 
         // Fiscal
         'trib_issqn',
         'tp_ret_issqn',
+        'fin_nfse',
+        'ind_final',
+        'ind_dest',
+        'c_ind_op',
+        'cst_ibscbs',
+        'c_class_trib',
         'aliquota_iss',
 
         // Tributos Aprox
@@ -50,6 +60,8 @@ class NotaFiscal extends Model
     protected $casts = [
         'emissao' => 'datetime',
         'valor_servico' => 'decimal:2',
+        'valor_iss' => 'decimal:2',
+        'valor_liquido' => 'decimal:2',
         'aliquota_iss' => 'decimal:2',
         'v_tot_trib_fed' => 'decimal:2',
         'v_tot_trib_est' => 'decimal:2',
@@ -64,6 +76,7 @@ class NotaFiscal extends Model
     public function empresa() { return $this->belongsTo(Empresa::class); }
     public function cliente() { return $this->belongsTo(Cliente::class); }
     public function servico() { return $this->belongsTo(Servico::class); }
+    public function documentoComercial() { return $this->belongsTo(DocumentoComercial::class); }
 
     /* -------------------------------------------------------------------------
      * ACCESSORS (Define o que aparece na View)
@@ -97,5 +110,63 @@ class NotaFiscal extends Model
     public function cobranca()
     {
         return $this->hasOne(Cobranca::class, 'nota_fiscal_id');
+    }
+
+    public function issRetido(): bool
+    {
+        return in_array((int) $this->tp_ret_issqn, [2, 3], true);
+    }
+
+    public function aliquotaIssEfetiva(): float
+    {
+        $aliq = (float) $this->aliquota_iss;
+        if ($aliq > 0) {
+            return $aliq;
+        }
+
+        return (float) ($this->p_tot_trib_mun ?? 0);
+    }
+
+    public function calcularValorIss(): float
+    {
+        return round((float) $this->valor_servico * $this->aliquotaIssEfetiva() / 100, 2);
+    }
+
+    public function calcularValorLiquido(): float
+    {
+        $servico = (float) $this->valor_servico;
+
+        return $this->issRetido()
+            ? round($servico - $this->calcularValorIss(), 2)
+            : $servico;
+    }
+
+    /**
+     * @return array{valor_iss: float, valor_liquido: float}
+     */
+    public function valoresCalculados(): array
+    {
+        return [
+            'valor_iss' => $this->calcularValorIss(),
+            'valor_liquido' => $this->calcularValorLiquido(),
+        ];
+    }
+
+    /**
+     * @return array{valor_iss: float, valor_liquido: float}
+     */
+    public static function calcularValores(
+        float $valorServico,
+        mixed $aliquotaIss,
+        mixed $pTotTribMun,
+        mixed $tpRetIssqn,
+    ): array {
+        $nota = new self;
+        $nota->valor_servico = $valorServico;
+        $nota->aliquota_iss = $aliquotaIss;
+        $nota->p_tot_trib_mun = $pTotTribMun;
+        $nota->tp_ret_issqn = $tpRetIssqn;
+
+        return $nota->valoresCalculados();
     }
 }

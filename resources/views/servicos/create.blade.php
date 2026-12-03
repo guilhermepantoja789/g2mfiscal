@@ -16,26 +16,25 @@
                     <div class="ml-4">
                         <h3 class="text-lg leading-6 font-bold text-gray-900">Atenção: Configuração Manaus</h3>
                         <div class="mt-2">
-                            <p class="text-sm text-gray-600">
-                                Detectamos que sua empresa é de Manaus/AM.
-                            </p>
+                            <p class="text-sm text-gray-600">Detectamos que sua empresa é de Manaus/AM.</p>
                             <p class="text-sm text-gray-600 mt-2 bg-yellow-50 p-3 rounded border border-yellow-200">
                                 O <strong>Código de Tributação Municipal</strong> deve ser mantido como <strong class="text-red-600 text-lg">100</strong>.
                             </p>
                             <p class="text-sm text-gray-500 mt-2">
-                                Testes indicam que alterar este valor para outros códigos (mesmo que válidos na lista) pode gerar erros de rejeição na API (RNG6110).
+                                Alterar este valor pode gerar rejeição na API (RNG6110).
                             </p>
                         </div>
                     </div>
                 </div>
                 <div class="mt-6 flex justify-end">
                     <button type="button" @click="showManausAlert = false"
-                            class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-yellow-600 text-base font-medium text-white hover:bg-yellow-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-yellow-500 sm:w-auto sm:text-sm">
+                            class="w-full inline-flex justify-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-yellow-600 text-base font-medium text-white hover:bg-yellow-700 sm:w-auto sm:text-sm">
                         Entendi, manterei 100
                     </button>
                 </div>
             </div>
         </div>
+
         <div class="flex items-center justify-between mb-6">
             <h2 class="text-2xl font-bold text-gray-800">Novo Serviço</h2>
             <a href="{{ route('servicos.index') }}" class="text-gray-600 hover:text-gray-800 flex items-center transition">
@@ -61,41 +60,7 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-6 bg-gray-50 p-4 rounded-md border border-gray-200">
-                    <div>
-                        <label class="block text-sm font-bold text-gray-700">Cód. Tributação Nacional *</label>
-
-                        <input type="text" list="lista-nacional" name="codigo_tributacao_nacional"
-                               value="{{ old('codigo_tributacao_nacional') }}" required
-                               class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                               placeholder="Digite código ou descrição...">
-
-                        <datalist id="lista-nacional">
-                            @foreach($codigosNacionais as $item)
-                                <option value="{{ $item->codigo }}">
-                                    {{ $item->item_lc116 }} - {{ Str::limit($item->descricao, 60) }}
-                                </option>
-                            @endforeach
-                        </datalist>
-
-                        <p class="text-xs text-gray-500 mt-1">Selecione na lista ou digite (Ex: 1.03.01 ou 010301).</p>
-                    </div>
-                    <div>
-                        <label class="block text-sm font-bold text-gray-700">Cód. Tributação Municipal *</label>
-                        <input type="text" name="codigo_tributacao_municipal" value="{{ old('codigo_tributacao_municipal', $padraoMunicipal) }}" required
-                               class="mt-1 block w-full rounded-md shadow-sm {{ $isManaus ? 'border-yellow-400 bg-yellow-50 font-bold text-yellow-800' : 'border-gray-300' }}">
-                        @if($isManaus)
-                            <p class="text-xs text-yellow-600 mt-1 font-bold">⚠ Recomendado: 100</p>
-                        @else
-                            <p class="text-xs text-gray-500 mt-1">Código do serviço na prefeitura.</p>
-                        @endif
-                    </div>
-                    <div>
-                        <label class="block text-sm font-medium text-gray-700">Código NBS (Opcional)</label>
-                        <input type="text" name="codigo_nbs" value="{{ old('codigo_nbs') }}"
-                               class="mt-1 block w-full rounded-md border-gray-300 shadow-sm">
-                    </div>
-                </div>
+                @include('servicos.partials.fiscal-wizard')
 
                 <div>
                     <label class="block text-sm font-bold text-gray-700">Valor Unitário Padrão (R$)</label>
@@ -107,37 +72,14 @@
 
                 <div>
                     <label class="block text-sm font-bold text-gray-700 mb-2">Descrição Padrão do Serviço</label>
-
                     <div class="bg-blue-50 border-l-4 border-blue-500 p-4 mb-3 rounded-r-md">
-                        <div class="flex">
-                            <div class="flex-shrink-0">
-                                <svg class="h-5 w-5 text-blue-500" viewBox="0 0 20 20" fill="currentColor">
-                                    <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd" />
-                                </svg>
-                            </div>
-                            <div class="ml-3">
-                                <h3 class="text-sm font-bold text-blue-800">Use Variáveis Dinâmicas</h3>
-                                <div class="mt-2 text-sm text-blue-700">
-                                    <p class="mb-2">Você pode usar códigos especiais no texto que serão substituídos automaticamente na hora de emitir a nota baseados na <strong>Data de Competência</strong>:</p>
-                                    <ul class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 list-disc list-inside mb-2 font-mono text-xs bg-white p-2 rounded border border-blue-100">
-                                        <li>{MES} <span class="text-gray-500">- Ex: 02</span></li>
-                                        <li>{MES_EXTENSO} <span class="text-gray-500">- Ex: Fevereiro</span></li>
-                                        <li>{ANO} <span class="text-gray-500">- Ex: 2026</span></li>
-                                        <li>{MES_ANTERIOR} <span class="text-gray-500">- Ex: Janeiro</span></li>
-                                        <li class="col-span-1 sm:col-span-2 text-indigo-600 font-bold">[QUALQUER_COISA]  <span class="text-gray-500 font-normal">- Abre uma caixa perguntando o valor.</span></li>
-                                        <li class="col-span-1 sm:col-span-2 text-indigo-600 font-bold">*USAR COLCHETES PRA CODIGOS CUSTOMIZADOS* <span class="text-gray-500 font-normal">- [CODIGO].</span></li>
-                                    </ul>
-                                    <p class="text-xs italic">Exemplo: "Serviço ref. {MES_EXTENSO}/{ANO}. Parcela [NUMERO]."</p>
-                                </div>
-                            </div>
-                        </div>
+                        <p class="text-sm text-blue-800">Use variáveis como <code>{MES_EXTENSO}</code>, <code>{ANO}</code> ou <code>[CAMPO]</code> na descrição.</p>
                     </div>
-
-                    <textarea name="descricao" rows="4" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500" placeholder="Digite a descrição aqui...">{{ old('descricao') }}</textarea>
+                    <textarea name="descricao" rows="4" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm" placeholder="Digite a descrição aqui...">{{ old('descricao') }}</textarea>
                 </div>
 
                 <div class="flex justify-end pt-6 border-t border-gray-200">
-                    <button type="submit" class="bg-gray-900 hover:bg-black text-white font-bold py-3 px-8 rounded-lg shadow transition transform hover:-translate-y-0.5">
+                    <button type="submit" class="bg-gray-900 hover:bg-black text-white font-bold py-3 px-8 rounded-lg shadow transition">
                         Salvar Serviço
                     </button>
                 </div>
@@ -146,24 +88,19 @@
     </div>
 
     <script>
-        document.addEventListener('DOMContentLoaded', function() {
+        g2mPageInit('servicos-create', function () {
             function maskMoney(val) {
-                if(!val) return '';
+                if (!val) return '';
                 val = val.replace(/\D/g, '');
                 val = (val / 100).toFixed(2) + '';
                 val = val.replace('.', ',');
                 val = val.replace(/(\d)(?=(\d{3})+(?!\d))/g, '$1.');
                 return val;
             }
-
-            const moneyInputs = document.querySelectorAll('.money');
-            moneyInputs.forEach(input => {
-                input.addEventListener('input', e => { e.target.value = maskMoney(e.target.value); });
-                if(input.value) input.value = maskMoney(input.value.replace('.', ''));
+            document.querySelectorAll('.money').forEach(input => {
+                input.oninput = e => { e.target.value = maskMoney(e.target.value); };
+                if (input.value) input.value = maskMoney(input.value.replace('.', ''));
             });
         });
     </script>
-    <style>
-        [x-cloak] { display: none !important; }
-    </style>
 </x-app-layout>

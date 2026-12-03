@@ -26,6 +26,32 @@ class ClienteController extends Controller
         return view('clientes.index', compact('clientes'));
     }
 
+    public function buscar(Request $request)
+    {
+        $empresaId = session('empresa_ativa');
+        $q = trim((string) $request->get('q', ''));
+
+        if ($q === '' || ! $empresaId) {
+            return response()->json([]);
+        }
+
+        $termClean = preg_replace('/\D/', '', $q) ?: '';
+
+        $clientes = Cliente::query()
+            ->where('empresa_id', $empresaId)
+            ->where(function ($query) use ($q, $termClean) {
+                $query->where('razao_social', 'like', '%'.$q.'%');
+                if ($termClean !== '') {
+                    $query->orWhere('cnpj', 'like', '%'.$termClean.'%');
+                }
+            })
+            ->orderBy('razao_social')
+            ->limit(10)
+            ->get(['id', 'razao_social', 'cnpj']);
+
+        return response()->json($clientes);
+    }
+
     public function create()
     {
         return view('clientes.create');
@@ -37,7 +63,8 @@ class ClienteController extends Controller
         // mas nossa regra CpfCnpj trata string suja, o unique do Laravel precisa de ajuda)
         $input = $request->all();
         $input['cnpj'] = preg_replace('/\D/', '', $input['cnpj']);
-        $input['cep'] = preg_replace('/\D/', '', $input['cep']);
+        $input['cep'] = preg_replace('/\D/', '', $input['cep'] ?? '');
+        $input['cidade_codigo'] = preg_replace('/\D/', '', $input['cidade_codigo'] ?? '') ?: null;
 
         // Substitui o request com dados limpos
         $request->replace($input);
@@ -46,6 +73,7 @@ class ClienteController extends Controller
             'razao_social' => 'required|string|max:255',
             'cnpj' => ['required', new CpfCnpj], // Validação Customizada
             'email' => 'nullable|email',
+            'cidade_codigo' => 'nullable|digits:7',
         ]);
 
         // Verifica duplicidade dentro da empresa manualmente para ser mais seguro
@@ -76,12 +104,14 @@ class ClienteController extends Controller
 
         $input = $request->all();
         $input['cnpj'] = preg_replace('/\D/', '', $input['cnpj']);
-        $input['cep'] = preg_replace('/\D/', '', $input['cep']);
+        $input['cep'] = preg_replace('/\D/', '', $input['cep'] ?? '');
+        $input['cidade_codigo'] = preg_replace('/\D/', '', $input['cidade_codigo'] ?? '') ?: null;
         $request->replace($input);
 
         $request->validate([
             'razao_social' => 'required|string|max:255',
             'cnpj' => ['required', new CpfCnpj],
+            'cidade_codigo' => 'nullable|digits:7',
         ]);
 
         // Verifica duplicidade (ignorando o próprio ID)
