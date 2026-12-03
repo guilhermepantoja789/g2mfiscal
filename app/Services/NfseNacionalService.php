@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\CertificadoA1Exception;
 use App\Models\Empresa;
 use App\Models\NotaFiscal;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use NFePHP\Common\Signer;
@@ -72,17 +73,30 @@ class NfseNacionalService
                 }
             }
 
-            $xmlGzip = gzencode(trim($xmlAssinado), 9);
-            $xmlBase64 = base64_encode($xmlGzip);
-
             $url = NfseAmbiente::urlSefin();
 
-            $response = Http::withOptions([
-                'cert' => $this->tempPemPath,
-                'verify' => true,
-                'timeout' => 90,
-                'headers' => ['Content-Type' => 'application/json'],
-            ])->post($url, ['dpsXmlGZipB64' => $xmlBase64]);
+            $response = $this->enviarDpsSefin($xmlAssinado, $url);
+
+            if ($this->isErroDataEmissaoFutura($response)) {
+                $sefinNow = $this->resolverDataSefinHeader($response);
+                $serverNow = CarbonImmutable::now('America/Sao_Paulo');
+
+                Log::warning('NfseNacionalService: dhEmi rejeitado como posterior ao processamento da SEFIN', [
+                    'nota_id' => $nota?->id,
+                    'server_now' => $serverNow->format('Y-m-d\TH:i:sP'),
+                    'sefin_http_date' => $sefinNow?->format('Y-m-d\TH:i:sP'),
+                    'skew_segundos' => $sefinNow ? $serverNow->getTimestamp() - $sefinNow->getTimestamp() : null,
+                ]);
+
+                if ($sefinNow !== null) {
+                    $dadosNota['dh_emi'] = $sefinNow->subSeconds(60);
+                    $xmlAssinado = $this->gerarXmlAssinado($dadosNota);
+                    if ($nota) {
+                        $nota->update(['xml_enviado' => $xmlAssinado]);
+                    }
+                    $response = $this->enviarDpsSefin($xmlAssinado, $url);
+                }
+            }
 
             return $this->processarRetorno($response, $xmlAssinado);
 
@@ -276,7 +290,7 @@ class NfseNacionalService
         $serieFormatada = str_pad((string) $serieNum, 5, '0', STR_PAD_LEFT);
         $nDPS_ID = str_pad($dados['numero'], 15, '0', STR_PAD_LEFT);
         $nDPS_XML = (int) $dados['numero'];
-        $dataEmissao = date('Y-m-d\TH:i:sP');
+        $dataEmissao = self::resolverDataEmissaoDps($dados);
         $competencia = $dados['competencia'];
 
         $idDps = "DPS{$codMun}2{$cnpjEmitente}{$serieFormatada}{$nDPS_ID}";
@@ -499,5 +513,81 @@ XML;
         }
 
         throw $lastException ?? new \Exception('Falha ao baixar DANFSe.');
+    }
+
+    /**
+     * Resolve o valor de <dhEmi> no padrão TSDateTimeUTC (America/Sao_Paulo),
+     * aplicando folga configurável no passado para absorver clock skew com a SEFIN.
+     *
+     * @param  array<string, mixed>  $dados
+     */
+    public static function resolverDataEmissaoDps(array $dados = [], ?\DateTimeInterface $agora = null): string
+    {
+        $tz = 'America/Sao_Paulo';
+
+        if (isset($dados['dh_emi'])) {
+            if ($dados['dh_emi'] instanceof \DateTimeInterface) {
+                return CarbonImmutable::instance($dados['dh_emi'])->setTimezone($tz)->format('Y-m-d\TH:i:sP');
+            }
+            if (is_string($dados['dh_emi']) && trim($dados['dh_emi']) !== '') {
+                return CarbonImmutable::parse($dados['dh_emi'])->setTimezone($tz)->format('Y-m-d\TH:i:sP');
+            }
+        }
+
+        $base = $agora
+            ? CarbonImmutable::instance($agora)->setTimezone($tz)
+            : CarbonImmutable::now($tz);
+
+        $backdateSeconds = max(0, (int) config('services.nfse_nacional.dhemi_backdate_seconds', 300));
+
+        return $base->subSeconds($backdateSeconds)->format('Y-m-d\TH:i:sP');
+    }
+
+    protected function enviarDpsSefin(string $xmlAssinado, string $url)
+    {
+        $xmlGzip = gzencode(trim($xmlAssinado), 9);
+        $xmlBase64 = base64_encode($xmlGzip);
+
+        return Http::withOptions([
+            'cert' => $this->tempPemPath,
+            'verify' => true,
+            'timeout' => 90,
+            'headers' => ['Content-Type' => 'application/json'],
+        ])->post($url, ['dpsXmlGZipB64' => $xmlBase64]);
+    }
+
+    protected function isErroDataEmissaoFutura($response): bool
+    {
+        $json = $response->json();
+        $erros = is_array($json) ? ($json['erros'] ?? null) : null;
+        if (! is_array($erros) || $erros === []) {
+            return false;
+        }
+
+        foreach ($erros as $erro) {
+            $texto = is_array($erro)
+                ? (string) ($erro['Descricao'] ?? $erro['mensagem'] ?? $erro['Mensagem'] ?? '')
+                : (string) $erro;
+
+            if ($texto !== '' && mb_stripos($texto, 'posterior à data do seu processamento') !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    protected function resolverDataSefinHeader($response): ?CarbonImmutable
+    {
+        $dateHeader = $response->header('Date');
+        if (! is_string($dateHeader) || trim($dateHeader) === '') {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($dateHeader)->setTimezone('America/Sao_Paulo');
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

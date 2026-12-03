@@ -52,6 +52,8 @@ return [
         'url_adn' => env('NFSE_NACIONAL_URL_ADN'),
         'url_consulta_api' => env('NFSE_NACIONAL_URL_CONSULTA_API'),
         'url_consulta' => env('NFSE_NACIONAL_URL_CONSULTA_PUBLICA', 'https://www.nfse.gov.br/ConsultaPublica'),
+        // Folga em segundos no passado para <dhEmi>, evitando rejeição por clock skew na SEFIN.
+        'dhemi_backdate_seconds' => (int) env('NFSE_DHEMI_BACKDATE_SECONDS', 300),
 
         'urls' => [
             'producao' => [
